@@ -1,4 +1,4 @@
-"""Build the PDF briefing for the Qlik Replicate / Qlik Talend Cloud PM.
+"""Build the PDF proposal (Cortex Code / Cortex Agents integration) for the Qlik Replicate / QTC PM.
 
 Inputs: the Output-block text of the two Qlik Automate runs, as markdown files
 (optimization.md, unused.md), pulled from GET /api/v1/automations/{id}/runs/{runId}/logs?type=debug.
@@ -197,142 +197,221 @@ def footer(canvas, doc):
     canvas.saveState()
     canvas.setFont("Helvetica", 7)
     canvas.setFillColor(GREY)
-    canvas.drawString(18 * mm, 10 * mm, "Qlik workloads on Snowflake: cost and usage review  |  2026-12-01")
+    canvas.drawString(18 * mm, 10 * mm, "Proposal: Cortex Code and Cortex Agents for Qlik Replicate and Qlik Talend Cloud  |  2026-12-01")
     canvas.drawRightString(A4[0] - 18 * mm, 10 * mm, f"Page {doc.page}")
     canvas.restoreState()
 
 
 doc = SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
                         topMargin=16 * mm, bottomMargin=18 * mm,
-                        title="Qlik workloads on Snowflake: cost and usage review",
+                        title="Proposal: Cortex Code and Cortex Agents for Qlik Replicate and Qlik Talend Cloud",
                         author="Partner Engineering")
 W = doc.width
+def target_state(width):
+    """Proposed integration: what Qlik would ship, what runs in the customer's Snowflake account."""
+    d = Drawing(width, 250)
+    col = (width - 40) / 3
+    xs = [10 + k * (col + 10) for k in range(3)]
+    d.add(Rect(0, 160, width, 88, fillColor=colors.HexColor("#ECFDF5"), strokeColor=None))
+    d.add(String(6, 238, "Qlik ships (proposal)", fontName="Helvetica-Bold", fontSize=7, fillColor=QLIK_GREEN))
+    d.add(Rect(0, 0, width, 154, fillColor=colors.HexColor("#EFF9FD"), strokeColor=None))
+    d.add(String(width - 6, 6, "Customer's Snowflake account", textAnchor="end", fontName="Helvetica-Bold",
+                 fontSize=7, fillColor=SNOW_BLUE))
+    box(d, xs[0], 168, col, 62, "P2  CoCo skill: qlik-finops",
+        ["builds the views, semantic view,", "agent and refresh task in the", "customer account, in one session"],
+        fill=colors.white, stroke=QLIK_GREEN, title_color=QLIK_GREEN)
+    box(d, xs[1], 168, col, 62, "P1  Agent skills pack",
+        ["Git repo of flat SKILL.md files:", "cost savings, performance check,", "warehouse config, table usage"],
+        fill=colors.white, stroke=QLIK_GREEN, title_color=QLIK_GREEN)
+    box(d, xs[2], 168, col, 62, "P3/P5  Qlik surfaces",
+        ["Automate: Cortex Agent block", "Replicate / QTC console: cost and", "unused-table panel per task"],
+        fill=colors.white, stroke=QLIK_GREEN, title_color=QLIK_GREEN)
+    box(d, xs[0], 70, col, 56, "FinOps objects",
+        ["views + tables over ACCOUNT_USAGE", "semantic view", "(created by CoCo)"], fill=colors.white)
+    box(d, xs[1], 70, col, 56, "Cortex Agent",
+        ["Cortex Analyst tool + Qlik skills", "answers cost, performance and", "table-usage questions"],
+        fill=colors.white, stroke=SNOW_BLUE)
+    box(d, xs[2], 70, col, 56, "Qlik pipelines with QUERY_TAG (P4)",
+        ["task / project / pipeline name", "on every Replicate and QTC", "session: exact attribution"], fill=colors.white)
+    box(d, xs[1], 8, col, 40, "Snowflake CoCo / Snowsight", ["admins ask the same agent", "or extend it with CoCo"],
+        fill=colors.white)
+    arrow(d, xs[0] + col / 2, 168, xs[0] + col / 2, 126, "creates")
+    arrow(d, xs[1] + col / 2, 168, xs[1] + col / 2, 126, "attached as skills")
+    arrow(d, xs[2] + 20, 168, xs[1] + col - 20, 126, "REST :run", color=QLIK_GREEN)
+    arrow(d, xs[0] + col, 92, xs[1], 92)
+    arrow(d, xs[2], 92, xs[1] + col, 92)
+    arrow(d, xs[1] + col / 2, 48, xs[1] + col / 2, 70)
+    return d
+
+
 story = []
 
-story += [Paragraph("Qlik workloads on Snowflake: cost and usage review", H1),
-          Paragraph("For: Product Management, Qlik Replicate and Qlik Talend Cloud &nbsp;|&nbsp; "
-                    "Date: 2026-12-01 &nbsp;|&nbsp; Account: Snowflake AYFRZOA-QLIK (Standard edition) "
-                    "&nbsp;|&nbsp; Data window: 2026-10-17 to 2026-12-01 (45 days)", SMALL),
+story += [Paragraph("Proposal: Snowflake Cortex Code and Cortex Agents for Qlik Replicate and Qlik Talend Cloud", H1),
+          Paragraph("For: Product Management, Qlik Replicate and Qlik Talend Cloud &nbsp;|&nbsp; From: Partner "
+                    "Engineering &nbsp;|&nbsp; Date: 2026-12-01 &nbsp;|&nbsp; Proof of concept on Snowflake account "
+                    "AYFRZOA-QLIK (Standard edition), data window 2026-10-17 to 2026-12-01", SMALL),
           Spacer(1, 8)]
 
-story += [Paragraph("Summary", H2), Paragraph(
-    "We built a Snowflake Cortex Agent that tells which Snowflake costs are driven by Qlik Replicate, "
-    "Qlik Talend Cloud (QTC) and Qlik Analytics, how efficiently those warehouses run, and whether the "
-    "tables Qlik ingests are used. Two Qlik Application Automations now ask the agent every Monday and keep "
-    "the answers in their run history. Their first outputs are copied in the appendices.", BODY), Spacer(1, 4)]
+story += [Paragraph("The proposal in one paragraph", H2), Paragraph(
+    "Customers running Qlik Replicate and Qlik Talend Cloud (QTC) on Snowflake ask two questions we can't answer "
+    "from Qlik today: <b>what do our Qlik pipelines cost on Snowflake</b>, and <b>are the tables they ingest "
+    "actually used?</b> We built a working answer in the customer's own Snowflake account using Snowflake's "
+    "AI tooling: <b>Cortex Code (CoCo)</b> built the whole solution conversationally, a <b>Cortex Agent</b> with "
+    "Qlik-specific skills answers the questions in plain language, and <b>Qlik Application Automation</b> asks it "
+    "every week. We propose that Qlik packages this as product: a Qlik skills pack for Cortex Agents, a CoCo skill "
+    "that deploys it, native Qlik surfaces that call the agent, and query tagging in Replicate and QTC.", BODY),
+          Spacer(1, 4)]
+
+story += [Paragraph("Proposed integrations, by priority", H2)]
+proposals = [
+    ["#", "Integration", "What it is", "Effort / dependency"],
+    ["P1", "Qlik skills pack for Cortex Agents",
+     "Publish the agent skills we wrote (cost savings, performance check, warehouse config) plus a table-usage "
+     "skill as a Git repo of flat SKILL.md files. Customers attach them to their own Cortex Agent from a Git or "
+     "stage source.", "Low: content only. Skills are working today on the PoC agent."],
+    ["P2", "CoCo skill: deploy Qlik FinOps",
+     "A Cortex Code skill that profiles the account, confirms the Qlik signatures, and creates the views, semantic "
+     "view, agent and refresh task. This is what CoCo did for us in this PoC, made repeatable.",
+     "Medium: package and test across editions (Standard vs Enterprise lineage)."],
+    ["P3", "Qlik Automate: Cortex Agent block",
+     "A native connector block that calls a Cortex Agent and returns its answer, replacing today's Call URL "
+     "block with a PAT in a header.", "Medium: connector work; key-pair or OAuth auth."],
+    ["P4", "QUERY_TAG on Replicate and QTC sessions",
+     "Set task / project / pipeline name as Snowflake QUERY_TAG. Today 0 of 23,126 Replicate and 0 of 9,259 QTC "
+     "queries carry one, so the agent has to infer the tool from query text.",
+     "Low in product; makes P1-P3 exact per task."],
+    ["P5", "Cost and usage panel in the consoles",
+     "Show per task: Snowflake cost (including idle), and ingested tables with no downstream use, by calling the "
+     "customer's agent over REST.", "Higher: UI work; builds on P1, P4."],
+]
+story += [grid(proposals, [0.05 * W, 0.2 * W, 0.5 * W, 0.25 * W]), Spacer(1, 6)]
+
+story += [KeepTogether([Paragraph("Target state", H2), target_state(W),
+                        Paragraph("Figure 1. Proposed integration. Green: what Qlik would ship. Blue: what runs in the "
+                                  "customer's Snowflake account, under the customer's governance.", CAPTION)])]
+
+story += [Paragraph("Why Cortex Agents and Cortex Code", H2)]
 for t in [
-    "<b>Idle time dominates.</b> 95-98% of what the Qlik warehouses bill is idle time after short bursts of work "
-    "(auto-suspend 300 s). Shortening auto-suspend to 60 s could save up to <b>$194 (72.5 credits)</b> over 45 days, "
-    "an upper bound with a cache trade-off.",
-    "<b>Replicate spreads one service user over four warehouses</b> (LOAD_WH, COMPUTE, AGENTS_WH, CORTEX). Pointing the "
-    "Replicate target endpoint at one warehouse would remove most of its idle cost on the others "
-    "(up to $124, overlapping the item above).",
-    "<b>None of the 90 business tables ingested by Replicate (49) and QTC (41) is used</b> in the window: no downstream "
-    "objects outside the Qlik pipeline and no reads. Several are rewritten hundreds of times (CDC), and some pipelines "
-    "look duplicated.",
-    "<b>Neither Replicate nor QTC sets a Snowflake QUERY_TAG</b> (0 of 23,126 and 0 of 9,259 queries), so their cost "
-    "can only be identified from query-text signatures.",
-    "Nothing was changed on the account: every recommendation is a proposal.",
+    "<b>Runs where the data is.</b> Cost, query history and object dependencies live in the customer's Snowflake "
+    "ACCOUNT_USAGE. The agent reads them in place; Qlik never needs a copy of the customer's billing data.",
+    "<b>Plain-language answers with fixed rules.</b> The agent answers \"how much does Replicate cost us, including "
+    "idle time?\" or \"which ingested tables are unused?\" through a semantic view with verified queries, and its "
+    "skills enforce Qlik-specific rules (for example: savings are proposals only; never suggest DROP TABLE, remove "
+    "tables from the Replicate task instead).",
+    "<b>Skills carry the method.</b> Agent skills are plain markdown files. Qlik can version and ship the method "
+    "(thresholds, what to check before recommending a cut) without shipping code into the customer's account.",
+    "<b>CoCo builds and maintains it.</b> Every Snowflake object in this PoC was written, deployed and tested by "
+    "Cortex Code in conversation, including adapting Snowflake's own CoCo skills (cost-intelligence, "
+    "workload-performance-analysis, warehouse) into agent skills.",
+    "<b>Callable from Qlik.</b> The agent has a REST endpoint, so Qlik Automate (and later the Replicate / QTC "
+    "consoles) can ask it questions on a schedule or on demand.",
 ]:
     story.append(Paragraph(t, BODY, bulletText="•"))
     story.append(Spacer(1, 2))
 
-story += [Paragraph("What we did", H2)]
-steps = [
-    ["Step", "What", "Why"],
-    ["1. Classify", "Every query of the last 45 days is tagged with the Qlik tool that ran it, per session: "
-     "Replicate = ODBC sessions using attrep_ tables/stages or PUT from the Replicate folder; QTC = JDBC sessions "
-     "running pipeline statements on *__internal schemas, ASSET_STATE__ tables, hdr__ columns; Qlik Analytics = "
-     "Qlik Sense direct query tag or Qlik service users.",
-     "No query tags, so attribution needs signatures."],
-    ["2. Allocate cost", "Attributed credits (QUERY_ATTRIBUTION_HISTORY) per tool; idle = metered - attributed, "
-     "allocated to Qlik by its daily share of attributed credits. Headline: Qlik allocated cost = attributed + "
-     "share of idle.", "Attributed cost alone hides ~95% of the bill."],
-    ["3. Check guardrails", "Warehouse settings snapshot: size, generation, auto-suspend, resource monitor, "
-     "statement timeouts, tags (Snowflake Well-Architected Framework cost checks COST-2/3/4/7/9).",
-     "Risk controls, not savings."],
-    ["4. Check performance", "Per warehouse: cache hit, partition pruning, local/remote spilling, queuing, "
-     "cold-start (provisioning) wait.", "Validates that a cost cut won't slow Qlik."],
-    ["5. Table usage", "Targets parsed from Qlik write statements (work tables and attrep_changes* excluded); "
-     "downstream objects from OBJECT_DEPENDENCIES (3 levels, QTC's own views flagged); reads from query text.",
-     "Answers: are the tables Qlik ingests used?"],
-    ["6. Agent", "Semantic view QLIK_COST_SV + Cortex Agent QLIK_COST_AGENT with 3 agent skills adapted from the "
-     "Snowflake CoCo skills cost-intelligence, workload-performance-analysis and warehouse.",
-     "Natural-language answers with fixed method and rules."],
-    ["7. Automate", "Data refreshed every 6 hours by a serverless task; two weekly Qlik Application Automations "
-     "call the agent REST API and keep the answers in their run history.", "Recurring review without a person."],
+story += [Paragraph("Proof of concept: what we built", H2), architecture(W),
+          Paragraph("Figure 2. PoC as deployed: Qlik workloads run SQL on Snowflake; views and tables turn "
+                    "ACCOUNT_USAGE into cost and usage facts; the agent answers through the semantic view and its "
+                    "skills; two weekly automations call it over REST and keep the answers in their run history.",
+                    CAPTION)]
+
+agent_title = Paragraph("The agent", H3)
+agent_rows = [
+    ["Part", "Content"],
+    ["Tool", "Cortex Analyst over semantic view QLIK_COST_SV: 8 tables, cost / idle / guardrail / performance / "
+     "table-usage metrics, 19 verified queries."],
+    ["Skills (stage AGENT_SKILLS)", "**qlik-cost-savings** (from CoCo cost-intelligence): baseline, trend, idle "
+     "and auto-suspend savings, consolidation, recurring patterns, unused tables. **qlik-performance-check** "
+     "(from workload-performance-analysis): cache, pruning, spilling, queuing; verdict on each proposed cut. "
+     "**qlik-warehouse-config** (from warehouse + Well-Architected Framework): size, Gen2, guardrails."],
+    ["Rules", "How each Qlik tool is recognized; how idle cost is allocated; no monthly figures from fewer than 7 "
+     "active days; proposals only; never REVOKE or change a shared user's default warehouse; never DROP TABLE."],
+    ["Sample questions (15)", "How much do Replicate and QTC cost, including idle time? Would lowering auto-suspend "
+     "to 60 s hurt Qlik performance? Are the tables ingested by Qlik used? ..."],
 ]
-story += [grid(steps, [0.15 * W, 0.6 * W, 0.25 * W]), Spacer(1, 6)]
+story += [KeepTogether([agent_title, grid(agent_rows, [0.22 * W, 0.78 * W])]), Spacer(1, 4)]
 
-story += [KeepTogether([Paragraph("Architecture and assets", H2), architecture(W),
-                        Paragraph("Figure 1. Data flow: Qlik workloads run SQL on Snowflake; views and tables turn ACCOUNT_USAGE into cost and usage facts; the agent answers through the semantic view and its skills; two weekly automations call it over REST and keep the answers in their run history.", CAPTION)])]
+coco_title = Paragraph("How Cortex Code built it", H3)
+coco_rows = [
+    ["Step", "What CoCo did in the session"],
+    ["Profile", "Found who talks to Snowflake (drivers, users, query patterns) and derived the Replicate, QTC and "
+     "Qlik Analytics signatures."],
+    ["Model", "Wrote the views: per-session classification, idle-cost allocation, guardrail snapshot, table usage "
+     "(downstream via OBJECT_DEPENDENCIES, reads via query text on Standard edition)."],
+    ["Reuse skills", "Adapted Snowflake-Labs coco-skills (Well-Architected cost checks), ai-ready-data (usage and "
+     "lineage checks) and three bundled CoCo skills into the agent's skills."],
+    ["Deploy and test", "Created the semantic view and agent, tested every answer through SQL (DATA_AGENT_RUN) and "
+     "fixed wrong ones (inconsistent shares, over-extrapolation, unsafe suggestions)."],
+    ["Operate", "Materialized the views when the agent timed out, scheduled a serverless refresh, and deployed the "
+     "two Qlik Automations through the Qlik REST API."],
+]
+story += [KeepTogether([coco_title, grid(coco_rows, [0.18 * W, 0.82 * W])]), Spacer(1, 4)]
 
-assets = [
+story += [Paragraph("Assets", H3), grid(assets := [
     ["Asset", "Type", "Purpose"],
-    ["CORTEXSDKTESTING.QLIK_FINOPS", "Schema", "All objects below"],
     ["QLIK_QUERIES, WAREHOUSE_USAGE_DAILY, WAREHOUSE_HOURLY_ACTIVITY, CLOUD_SERVICES_DAILY", "Tables (+ *_V views)",
      "Per-query attribution; per warehouse and day cost, idle, performance; hourly overlap; cloud services"],
     ["QLIK_INGESTED_TABLES, QLIK_TABLE_DOWNSTREAM, QLIK_TABLE_READS, QLIK_TABLE_USAGE", "Tables (+ *_V views)",
      "Table usage: targets, dependent objects, readers, status"],
-    ["WAREHOUSE_CONFIG", "Table", "Warehouse settings snapshot (SHOW WAREHOUSES / PARAMETERS, tags)"],
-    ["REFRESH_QLIK_FINOPS(), REFRESH_WAREHOUSE_CONFIG()", "Procedures", "Rebuild the tables from the views"],
-    ["REFRESH_QLIK_FINOPS_TASK", "Serverless task", "Every 6 hours, XSMALL max"],
-    ["QLIK_COST_SV", "Semantic view", "Metrics, relationships and 19 verified queries for Cortex Analyst"],
-    ["QLIK_COST_AGENT", "Cortex Agent", "Orchestration rules + 3 skills; 15 sample questions"],
-    ["AGENT_SKILLS", "Stage", "qlik-cost-savings, qlik-performance-check, qlik-warehouse-config"],
-    ["QLIK_COST_AGENT optimization review (ce6302c8)", "Qlik Automation", "Weekly Mon 08:00 New York"],
-    ["QLIK_COST_AGENT unused ingested tables (83c796b2)", "Qlik Automation", "Weekly Mon 08:15 New York"],
-]
-story += [grid(assets, [0.45 * W, 0.17 * W, 0.38 * W]),
-          Paragraph("Table 1. Assets built. Snowflake objects are in CORTEXSDKTESTING.QLIK_FINOPS.", CAPTION)]
+    ["WAREHOUSE_CONFIG", "Table", "Warehouse settings snapshot"],
+    ["REFRESH_QLIK_FINOPS(), REFRESH_QLIK_FINOPS_TASK", "Procedure, task", "Rebuild every 6 hours (serverless)"],
+    ["QLIK_COST_SV", "Semantic view", "Metrics and 19 verified queries"],
+    ["QLIK_COST_AGENT, AGENT_SKILLS", "Cortex Agent, stage", "Agent and its 3 skills"],
+    ["Optimization review (ce6302c8), Unused ingested tables (83c796b2)", "Qlik Automations",
+     "Weekly, Monday 08:00 and 08:15 New York"],
+], [0.45 * W, 0.17 * W, 0.38 * W]),
+    Paragraph("Table 1. Snowflake objects are in CORTEXSDKTESTING.QLIK_FINOPS.", CAPTION)]
 
-story += [PageBreak(), Paragraph("Key numbers", H2)]
+story += [Paragraph("What the agent found (evidence)", H2), Paragraph(
+    "From the two automation runs in the appendices. This is a partner demo account, so amounts are small; the "
+    "patterns are what a customer would see.", BODY), Spacer(1, 4)]
 story += [bars(W, "Billed vs Qlik-allocated cost per warehouse, 45 days (USD)",
                [("LOAD_WH", 122.44, 122.07), ("COMPUTE", 126.09, 62.45), ("AGENTS_WH", 106.15, 62.89),
                 ("DEMO_WH", 34.75, 2.99)], 130, lambda v: f"${v:,.2f}",
                [("Billed (whole warehouse)", SNOW_BLUE), ("Qlik allocated (attributed + share of idle)", QLIK_GREEN)]),
-          Paragraph("Figure 2. From the optimization review run (Appendix A). Idle is 95.0-98.3% of billed on all four.",
-                    CAPTION)]
-story += [bars(W, "Possible saving by lowering auto-suspend 300 s -> 60 s (USD, upper bound)",
-               [("LOAD_WH", 116.01, 92.81), ("COMPUTE", 61.62, 49.29), ("AGENTS_WH", 62.00, 49.60),
-                ("DEMO_WH", 2.87, 2.30)], 130, lambda v: f"${v:,.2f}",
-               [("Qlik idle cost", AMBER), ("Estimated saving (80% of it)", QLIK_GREEN)]),
-          Paragraph("Figure 3. Cache trade-off: Qlik reads 89-99% of its data from cache on LOAD_WH, COMPUTE and "
-                    "AGENTS_WH; a shorter suspend drops it between bursts.", CAPTION)]
+          Paragraph("Figure 3. Idle is 95.0-98.3% of billed on all four warehouses: Qlik's real cost is mostly the "
+                    "idle tail after short bursts, which attributed cost alone hides.", CAPTION)]
 story += [bars(W, "Qlik-ingested tables per schema: ingested vs used",
                [("Repl. CORTEX1", 7, 0), ("Repl. CORTEX2", 7, 0), ("Repl. HR", 7, 0), ("Repl. dbo", 13, 0),
                 ("Repl. public", 15, 0), ("QTC datamart", 5, 0), ("QTC storage", 18, 0),
                 ("QTC storage SHARED", 18, 0)], 20, lambda v: f"{v:.0f}",
                [("Ingested business tables", SNOW_BLUE), ("Used (read or downstream outside Qlik)", QLIK_GREEN)]),
-          Paragraph("Figure 4. From the unused ingested tables run (Appendix B). QTC tables have 2-6 downstream views "
-                    "each, all generated by QTC itself.", CAPTION)]
-
-story += [Paragraph("Observations for Replicate and Qlik Talend Cloud", H2)]
+          Paragraph("Figure 4. None of the 90 tables is used; QTC's 2-6 downstream views per table are its own.",
+                    CAPTION)]
 for t in [
-    "<b>Set a Snowflake QUERY_TAG</b> (task / project / pipeline name) on Replicate and QTC sessions. Today 0% of their "
-    "queries carry one, so customers can't attribute Qlik cost without parsing query text. Qlik Sense direct query "
-    "already does this.",
-    "<b>Warehouse sprawl:</b> one Replicate service user ran on four warehouses in five active days. Each extra warehouse "
-    "adds its own idle tail. Guidance or a default of one warehouse per target endpoint would help.",
-    "<b>Idle after bursts:</b> CDC applies and metadata statements (about 5,000 SHOW/USE/ALTER SESSION on LOAD_WH) keep "
-    "warehouses awake for short work. Batching applies or a recommended auto-suspend for Qlik warehouses would cut idle cost.",
-    "<b>Unused targets keep costing:</b> tables nobody reads still get hundreds of CDC applies (dbo.Categories, "
-    "public.category ~550 each). A per-table usage signal in the Replicate / QTC console would let owners prune them.",
-    "<b>Duplicate pipelines:</b> HR, CORTEX1 and CORTEX2 hold the same 7 tables; WORKSHOPDB and WORKSHOPDB_SHARED the same "
-    "18 storage tables.",
+    "<b>Up to $194 (72.5 credits)</b> saving over 45 days by lowering auto-suspend from 300 s to 60 s, an upper bound; "
+    "the performance skill flagged the trade-off (Qlik reads 89-99% of data from cache on three warehouses).",
+    "<b>One Replicate service user ran on four warehouses</b> in five active days; consolidating its endpoint would "
+    "save up to $124 (overlapping the item above).",
+    "<b>Unused tables still cost:</b> dbo.Categories and public.category got ~550 CDC writes each; HR / CORTEX1 / CORTEX2 "
+    "and WORKSHOPDB / WORKSHOPDB_SHARED look like duplicate pipelines.",
+    "Nothing was changed on the account: every recommendation is a proposal.",
 ]:
     story.append(Paragraph(t, BODY, bulletText="•"))
     story.append(Spacer(1, 2))
 
-story += [Paragraph("Caveats", H2)]
+story += [Paragraph("Lessons from building it", H2)]
 for t in [
-    "Standard edition has no ACCESS_HISTORY or GET_LINEAGE: reads are matched on schema-qualified names in query text. "
-    "Dynamic SQL, extracts held outside Snowflake and data shares are invisible. \"Unused\" means no evidence of use in "
-    "45 days.",
-    "Savings are estimates and upper bounds for the window. Replicate has only 5 active days, so no monthly projection.",
-    "LOAD_WH was resized from X-Small to Small on 2026-12-01 13:19 (by CANJOS in Snowsight); the run outputs reflect "
-    "the new size.",
-    "This is a partner demo account: absolute amounts are small; the patterns are what matter.",
+    "<b>Bundled CoCo skills can't be attached to a Cortex Agent as-is.</b> They exist only in CoCo (CLI, Desktop, "
+    "Snowsight), are nested routers, and assume a free SQL tool. Agent skills must be flat SKILL.md files; we adapted "
+    "them. A Qlik skills pack (P1) should be written for agents from the start.",
+    "<b>Query tags would remove the hardest part.</b> Most of the modelling effort went into recognizing Qlik sessions "
+    "from query text (P4).",
+    "<b>Performance matters for agents.</b> Views over ACCOUNT_USAGE took ~45 s per query and exhausted the agent's "
+    "budget; materializing them on a 6-hour schedule fixed it.",
+    "<b>Edition matters.</b> Standard edition has no ACCESS_HISTORY or GET_LINEAGE, so reads come from query text. On "
+    "Enterprise the same skill can use exact access history.",
+    "<b>Auth is the friction point for Automate.</b> The Call URL block needs a PAT in a header, and a PAT can't create "
+    "another PAT for its own user. A native block with key-pair or OAuth (P3) would fix both.",
+]:
+    story.append(Paragraph(t, BODY, bulletText="•"))
+    story.append(Spacer(1, 2))
+
+story += [Paragraph("Proposed next steps", H2)]
+for t in [
+    "Agree on P1 and P4 as a first slice: publish the skills pack and add QUERY_TAG to Replicate and QTC sessions.",
+    "Pick two or three design-partner customers on Snowflake (one Enterprise edition) to run the CoCo deployment (P2).",
+    "Scope the Automate Cortex Agent block (P3) with the Automate team, using the two PoC automations as the reference.",
 ]:
     story.append(Paragraph(t, BODY, bulletText="•"))
     story.append(Spacer(1, 2))
