@@ -215,13 +215,19 @@ begin
     n := sqlrowcount;
     for rec in c do
         let wh varchar := rec.warehouse_name;
-        execute immediate 'show parameters like ''STATEMENT%TIMEOUT_IN_SECONDS'' in warehouse "' || replace(wh, '"', '""') || '"';
-        let pid varchar := sqlid;
-        update CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG t
-           set statement_timeout_s        = (select max(iff("key" = 'STATEMENT_TIMEOUT_IN_SECONDS', "value"::number, null)) from table(result_scan(:pid))),
-               statement_timeout_level    = (select max(iff("key" = 'STATEMENT_TIMEOUT_IN_SECONDS', nullif("level", ''), null)) from table(result_scan(:pid))),
-               statement_queued_timeout_s = (select max(iff("key" = 'STATEMENT_QUEUED_TIMEOUT_IN_SECONDS', "value"::number, null)) from table(result_scan(:pid)))
-         where t.warehouse_name = :wh;
+        -- SHOW PARAMETERS IN WAREHOUSE needs USAGE; with MONITOR only, leave the timeout columns null
+        begin
+            execute immediate 'show parameters like ''STATEMENT%TIMEOUT_IN_SECONDS'' in warehouse "' || replace(wh, '"', '""') || '"';
+            let pid varchar := sqlid;
+            update CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG t
+               set statement_timeout_s        = (select max(iff("key" = 'STATEMENT_TIMEOUT_IN_SECONDS', "value"::number, null)) from table(result_scan(:pid))),
+                   statement_timeout_level    = (select max(iff("key" = 'STATEMENT_TIMEOUT_IN_SECONDS', nullif("level", ''), null)) from table(result_scan(:pid))),
+                   statement_queued_timeout_s = (select max(iff("key" = 'STATEMENT_QUEUED_TIMEOUT_IN_SECONDS', "value"::number, null)) from table(result_scan(:pid)))
+             where t.warehouse_name = :wh;
+        exception
+            when statement_error then
+                null;
+        end;
     end for;
     update CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG t
        set tags = g.tags
