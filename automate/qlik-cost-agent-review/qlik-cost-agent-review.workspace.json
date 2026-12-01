@@ -1,0 +1,256 @@
+{
+ "blocks": [
+  {
+   "x": 0,
+   "y": 0,
+   "id": "5B1E0C3A-2D4F-4E8A-9C61-7A3B2F0D9E11",
+   "name": "Start",
+   "type": "StartBlock",
+   "inputs": [
+    {
+     "id": "run_mode",
+     "value": "scheduled",
+     "type": "select",
+     "structure": {}
+    },
+    {
+     "id": "schedule_chronos",
+     "value": null,
+     "type": "custom",
+     "structure": {}
+    }
+   ],
+   "childId": "9F5C4A7E-6B8D-4C2E-9A05-1E7F6D4B3C55",
+   "comment": "Weekly, Monday 08:00 America/New_York (after the 6-hourly QLIK_FINOPS refresh)",
+   "disabled": false,
+   "settings": [],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Start",
+   "loopBlockId": null
+  },
+  {
+   "x": 0,
+   "y": 120,
+   "id": "9F5C4A7E-6B8D-4C2E-9A05-1E7F6D4B3C55",
+   "name": "header",
+   "type": "ShowBlock",
+   "inputs": [
+    {
+     "id": "input",
+     "type": "string",
+     "value": "QLIK_COST_AGENT optimization review - {date: 'now', 'Y-m-d H:i'} UTC",
+     "structure": []
+    }
+   ],
+   "childId": "6C2F1D4B-3E5A-4F9B-8D72-8B4C3A1E0F22",
+   "comment": "Marks the run in the output",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "display_mode",
+     "type": "select",
+     "value": "add",
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Output - run header",
+   "loopBlockId": null
+  },
+  {
+   "x": 0,
+   "y": 240,
+   "id": "6C2F1D4B-3E5A-4F9B-8D72-8B4C3A1E0F22",
+   "name": "callQlikCostAgent",
+   "type": "CallUrlBlock",
+   "inputs": [
+    {
+     "id": "url",
+     "type": "string",
+     "value": "https://ayfrzoa-qlik.snowflakecomputing.com/api/v2/databases/CORTEXSDKTESTING/schemas/QLIK_FINOPS/agents/QLIK_COST_AGENT:run",
+     "structure": []
+    },
+    {
+     "id": "method",
+     "type": "select",
+     "value": "POST",
+     "structure": []
+    },
+    {
+     "id": "timeout",
+     "type": "string",
+     "value": "300",
+     "structure": []
+    },
+    {
+     "id": "params",
+     "mode": "raw",
+     "type": "object",
+     "value": "{\"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"Suggest optimizations for the warehouses Qlik uses, with estimated savings. For each recommendation give the current value, the proposed change, the SQL or Qlik console step, the estimated saving and the performance risk. End with the data window.\"}]}]}",
+     "structure": []
+    },
+    {
+     "id": "headers",
+     "mode": "keyValue",
+     "type": "object",
+     "value": [
+      {
+       "key": "Authorization",
+       "value": ""
+      },
+      {
+       "key": "Content-Type",
+       "value": "application/json"
+      },
+      {
+       "key": "Accept",
+       "value": "application/json"
+      },
+      {
+       "key": "X-Snowflake-Authorization-Token-Type",
+       "value": "PROGRAMMATIC_ACCESS_TOKEN"
+      }
+     ],
+     "structure": []
+    },
+    {
+     "id": "encoding",
+     "type": "string",
+     "value": null,
+     "structure": []
+    }
+   ],
+   "childId": "7D3A2E5C-4F6B-4A0C-9E83-9C5D4B2F1A33",
+   "comment": "Asks CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_AGENT for optimization recommendations",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "blendr_on_error",
+     "type": "select",
+     "value": "warning",
+     "structure": []
+    },
+    {
+     "id": "full_response",
+     "type": "checkbox",
+     "value": null,
+     "structure": []
+    },
+    {
+     "id": "capitalize_headers",
+     "type": "checkbox",
+     "value": true,
+     "structure": []
+    },
+    {
+     "id": "automations_censor_data",
+     "type": "checkbox",
+     "value": true,
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Call URL - QLIK_COST_AGENT",
+   "loopBlockId": null
+  },
+  {
+   "x": 0,
+   "y": 360,
+   "id": "7D3A2E5C-4F6B-4A0C-9E83-9C5D4B2F1A33",
+   "name": "answerTextOnly",
+   "type": "FilterListBlock",
+   "inputs": [
+    {
+     "id": "list",
+     "type": "string",
+     "value": "{$.callQlikCostAgent.content}",
+     "structure": []
+    },
+    {
+     "id": "conditions",
+     "type": "custom",
+     "value": {
+      "mode": "all",
+      "conditions": [
+       {
+        "input1": "type",
+        "input2": "text",
+        "operator": "="
+       }
+      ]
+     },
+     "structure": []
+    }
+   ],
+   "childId": null,
+   "comment": "Keeps only the text parts of the agent response (drops tool calls and SQL)",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "automations_censor_data",
+     "type": "checkbox",
+     "value": false,
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Filter List - agent answer text",
+   "loopBlockId": "8E4B3F6D-5A7C-4B1D-8F94-0D6E5C3A2B44"
+  },
+  {
+   "x": 360,
+   "y": 480,
+   "id": "8E4B3F6D-5A7C-4B1D-8F94-0D6E5C3A2B44",
+   "name": "recommendations",
+   "type": "ShowBlock",
+   "inputs": [
+    {
+     "id": "input",
+     "type": "string",
+     "value": "{$.answerTextOnly.item.text}",
+     "structure": []
+    }
+   ],
+   "childId": null,
+   "comment": "Optimization recommendations (kept in the run history)",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "display_mode",
+     "type": "select",
+     "value": "add",
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Output - recommendations",
+   "loopBlockId": null
+  }
+ ],
+ "variables": []
+}
