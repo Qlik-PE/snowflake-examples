@@ -1,0 +1,256 @@
+{
+ "blocks": [
+  {
+   "x": 0,
+   "y": 0,
+   "id": "1A6D0B2C-7E3F-4D9A-8B10-2C3D4E5F6A71",
+   "name": "Start",
+   "type": "StartBlock",
+   "inputs": [
+    {
+     "id": "run_mode",
+     "value": "scheduled",
+     "type": "select",
+     "structure": {}
+    },
+    {
+     "id": "schedule_chronos",
+     "value": null,
+     "type": "custom",
+     "structure": {}
+    }
+   ],
+   "childId": "5EAB4F6A-1C7D-4B3E-8F54-6A7B8C9DAEB5",
+   "comment": "Weekly, Monday 08:15 America/New_York (after the optimization review)",
+   "disabled": false,
+   "settings": [],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Start",
+   "loopBlockId": null
+  },
+  {
+   "x": 0,
+   "y": 120,
+   "id": "5EAB4F6A-1C7D-4B3E-8F54-6A7B8C9DAEB5",
+   "name": "header",
+   "type": "ShowBlock",
+   "inputs": [
+    {
+     "id": "input",
+     "type": "string",
+     "value": "QLIK_COST_AGENT unused ingested tables - {date: 'now', 'Y-m-d H:i'} UTC",
+     "structure": []
+    }
+   ],
+   "childId": "2B7E1C3D-8F4A-4E0B-9C21-3D4E5F6A7B82",
+   "comment": "Marks the run in the output",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "display_mode",
+     "type": "select",
+     "value": "add",
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Output - run header",
+   "loopBlockId": null
+  },
+  {
+   "x": 0,
+   "y": 240,
+   "id": "2B7E1C3D-8F4A-4E0B-9C21-3D4E5F6A7B82",
+   "name": "callQlikCostAgent",
+   "type": "CallUrlBlock",
+   "inputs": [
+    {
+     "id": "url",
+     "type": "string",
+     "value": "https://ayfrzoa-qlik.snowflakecomputing.com/api/v2/databases/CORTEXSDKTESTING/schemas/QLIK_FINOPS/agents/QLIK_COST_AGENT:run",
+     "structure": []
+    },
+    {
+     "id": "method",
+     "type": "select",
+     "value": "POST",
+     "structure": []
+    },
+    {
+     "id": "timeout",
+     "type": "string",
+     "value": "300",
+     "structure": []
+    },
+    {
+     "id": "params",
+     "mode": "raw",
+     "type": "object",
+     "value": "{\"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"List the tables ingested by Qlik Replicate and Qlik Talend Cloud that are unused: no downstream objects outside the Qlik pipeline and no reads in the window. Group them by tool and database.schema and give the full table names, with rows, size and last Qlik write. Then list the tables that are referenced only (downstream objects but no reads) with their downstream objects. Recommend removing unused tables from the Replicate task or Talend Cloud project after the owner confirms, never DROP TABLE. End with the data window and the detection caveat.\"}]}]}",
+     "structure": []
+    },
+    {
+     "id": "headers",
+     "mode": "keyValue",
+     "type": "object",
+     "value": [
+      {
+       "key": "Authorization",
+       "value": ""
+      },
+      {
+       "key": "Content-Type",
+       "value": "application/json"
+      },
+      {
+       "key": "Accept",
+       "value": "application/json"
+      },
+      {
+       "key": "X-Snowflake-Authorization-Token-Type",
+       "value": "PROGRAMMATIC_ACCESS_TOKEN"
+      }
+     ],
+     "structure": []
+    },
+    {
+     "id": "encoding",
+     "type": "string",
+     "value": null,
+     "structure": []
+    }
+   ],
+   "childId": "3C8F2D4E-9A5B-4F1C-8D32-4E5F6A7B8C93",
+   "comment": "Asks QLIK_COST_AGENT which Qlik-ingested tables have no downstream use and no reads",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "blendr_on_error",
+     "type": "select",
+     "value": "warning",
+     "structure": []
+    },
+    {
+     "id": "full_response",
+     "type": "checkbox",
+     "value": null,
+     "structure": []
+    },
+    {
+     "id": "capitalize_headers",
+     "type": "checkbox",
+     "value": true,
+     "structure": []
+    },
+    {
+     "id": "automations_censor_data",
+     "type": "checkbox",
+     "value": true,
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Call URL - QLIK_COST_AGENT (unused tables)",
+   "loopBlockId": null
+  },
+  {
+   "x": 0,
+   "y": 360,
+   "id": "3C8F2D4E-9A5B-4F1C-8D32-4E5F6A7B8C93",
+   "name": "answerTextOnly",
+   "type": "FilterListBlock",
+   "inputs": [
+    {
+     "id": "list",
+     "type": "string",
+     "value": "{$.callQlikCostAgent.content}",
+     "structure": []
+    },
+    {
+     "id": "conditions",
+     "type": "custom",
+     "value": {
+      "mode": "all",
+      "conditions": [
+       {
+        "input1": "type",
+        "input2": "text",
+        "operator": "="
+       }
+      ]
+     },
+     "structure": []
+    }
+   ],
+   "childId": null,
+   "comment": "Keeps only the text parts of the agent response (drops tool calls and SQL)",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "automations_censor_data",
+     "type": "checkbox",
+     "value": false,
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Filter List - agent answer text",
+   "loopBlockId": "4D9A3E5F-0B6C-4A2D-9E43-5F6A7B8C9DA4"
+  },
+  {
+   "x": 360,
+   "y": 480,
+   "id": "4D9A3E5F-0B6C-4A2D-9E43-5F6A7B8C9DA4",
+   "name": "recommendations",
+   "type": "ShowBlock",
+   "inputs": [
+    {
+     "id": "input",
+     "type": "string",
+     "value": "{$.answerTextOnly.item.text}",
+     "structure": []
+    }
+   ],
+   "childId": null,
+   "comment": "Unused and referenced-only Qlik-ingested tables (kept in the run history)",
+   "disabled": false,
+   "settings": [
+    {
+     "id": "display_mode",
+     "type": "select",
+     "value": "add",
+     "structure": []
+    }
+   ],
+   "collapsed": [
+    {
+     "name": "loop",
+     "isCollapsed": false
+    }
+   ],
+   "displayName": "Output - unused tables",
+   "loopBlockId": null
+  }
+ ],
+ "variables": []
+}

@@ -1,4 +1,7 @@
-"""Create or update the "QLIK_COST_AGENT optimization review" Qlik Automate automation.
+"""Create or update a scheduled Qlik Automate automation that calls QLIK_COST_AGENT.
+
+  python3 deploy.py                                  # optimization review (default)
+  python3 deploy.py unused-tables                    # unused Qlik-ingested tables
 
 Env vars (inject from the CoCo secret store, never hard-code):
   QLIK_HOST      e.g. https://partner-engineering-saas.us.qlikcloud.com
@@ -15,14 +18,29 @@ import sys
 import urllib.error
 import urllib.request
 
-NAME = "QLIK_COST_AGENT optimization review"
-DESCRIPTION = ("Weekly: asks the Snowflake Cortex Agent CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_AGENT "
-               "for optimization recommendations on the warehouses Qlik uses. Results are in the run history.")
-# Monday 08:00 New York, weekly. Same shape the tenant returns for scheduled automations:
+AUTOMATIONS = {
+    "optimization-review": {
+        "name": "QLIK_COST_AGENT optimization review",
+        "description": ("Weekly: asks the Snowflake Cortex Agent CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_AGENT "
+                        "for optimization recommendations on the warehouses Qlik uses. Results are in the run history."),
+        "workspace": "qlik-cost-agent-review.workspace.json",
+        "minute": 0,
+    },
+    "unused-tables": {
+        "name": "QLIK_COST_AGENT unused ingested tables",
+        "description": ("Weekly: asks QLIK_COST_AGENT which tables ingested by Qlik Replicate / Qlik Talend Cloud "
+                        "have no downstream objects outside the Qlik pipeline and no reads. Results are in the run history."),
+        "workspace": "qlik-unused-tables.workspace.json",
+        "minute": 15,
+    },
+}
+cfg = AUTOMATIONS[sys.argv[1] if len(sys.argv) > 1 else "optimization-review"]
+NAME, DESCRIPTION = cfg["name"], cfg["description"]
+# Weekly, Monday 08:MM New York. Same shape the tenant returns for scheduled automations:
 # interval -2 means "use the RRULE recurrence".
-SCHEDULE = {"startAt": "2026-12-07 08:00:00", "stopAt": None, "interval": -2,
+SCHEDULE = {"startAt": f"2026-12-07 08:{cfg['minute']:02d}:00", "stopAt": None, "interval": -2,
             "timezone": "America/New_York",
-            "recurrence": "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;BYHOUR=08;BYMINUTE=00;BYSECOND=00"}
+            "recurrence": f"RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;BYHOUR=08;BYMINUTE={cfg['minute']:02d};BYSECOND=00"}
 
 host = os.environ["QLIK_HOST"].rstrip("/")
 key = os.environ["QLIK_API_KEY"]
@@ -55,7 +73,7 @@ def call_url_auth(automation_id):
 
 
 auth = "Bearer " + pat if pat else call_url_auth(AUTH_SOURCE)
-workspace = json.loads((pathlib.Path(__file__).parent / "qlik-cost-agent-review.workspace.json").read_text())
+workspace = json.loads((pathlib.Path(__file__).parent / cfg["workspace"]).read_text())
 deployed = copy.deepcopy(workspace)
 for block in deployed["blocks"]:
     for inp in block["inputs"]:
