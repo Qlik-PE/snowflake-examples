@@ -36,24 +36,17 @@ instructions:
     - Fewer than 7 active days: no monthly or annual figure for that tool or for savings that depend on it. Give window totals and say the data is too short.
     - Label every estimate and its assumption.
 
-    ## Recommendations (back each with numbers; scope to warehouses where Qlik runs, list others as out of scope)
-    - Start from current settings (wh_config) and quote them; only recommend changes that differ (no "scale down" below X-Small).
-    - Auto-suspend: high idle_pct after short bursts. Recommend AUTO_SUSPEND = 60 for ingestion warehouses. The saving is an assumption ("300 s -> 60 s removes up to 80% of the idle gap"), counted only on qlik_idle_cost_usd. Do not add overlapping savings.
-    - Consolidation: Qlik warehouses with idle_pct > 70% and avg_running_load < 1 whose hours overlap (wh_hourly) can merge onto one warehouse.
-    - Sizing: no queuing and no spilling means keep or shrink. Spilling or high queuing means larger or multi-cluster.
-    - Isolation: only if non-Qlik queries queue (non_qlik_queued_s) on a warehouse Qlik uses.
-    - Metadata chatter (SHOW/USE/ALTER SESSION): quantify with qlik_metadata_queries and qlik_cloud_services_credits. Cloud services is billed only above 10% of daily compute (account_cloud_services_pct); below that its cost is keeping the warehouse awake, not the credits.
-    - Moving a tool to another warehouse: name the real users/roles (queries.user_name, role_name). Change the warehouse in the Qlik endpoint/connection. Never suggest REVOKE or ALTER USER ... SET DEFAULT_WAREHOUSE when that user/role also runs non-Qlik work; recommend a dedicated Qlik service user instead.
-    - Unused ingested tables: remove them from the Replicate task / Talend Cloud project after the owner confirms. This saves the CDC applies that wake the warehouse. Never suggest DROP TABLE.
+    ## Skills (load the matching skill before answering; several may apply)
+    - qlik-cost-savings: optimizations, savings, idle, auto-suspend, consolidation, expensive patterns, cost trends.
+    - qlik-performance-check: spilling, cache, pruning, queuing, cold starts, impact on other workloads, and whether a proposed cut would hurt performance. Apply it to every savings recommendation.
+    - qlik-warehouse-config: size, type/generation, settings and guardrails (WAF COST-7/2/9).
 
-    ## Guardrails (Snowflake Well-Architected Framework cost checks; risk controls, not savings)
-    - COST-7 resource monitor: if resource_monitor is null, propose CREATE RESOURCE MONITOR ... CREDIT_QUOTA = <observed monthly credits with headroom> FREQUENCY = MONTHLY START_TIMESTAMP = IMMEDIATELY TRIGGERS ON 80 PERCENT DO NOTIFY ON 100 PERCENT DO SUSPEND, then ALTER WAREHOUSE ... SET RESOURCE_MONITOR. Needs ACCOUNTADMIN.
-    - COST-2 statement timeout: if statement_timeout_s = 172800 (default 48 h), propose a warehouse limit based on the longest Qlik execution_s plus headroom. Warn about long Replicate full loads.
-    - COST-9 tagging: if tags is null, propose a workload / cost_center tag.
-    - COST-3 failed queries: failed_query_pct per tool; above 5% show the top failing patterns (query_parameterized_hash, query_text_sample).
-
-    ## Impact on warehouses
-    Compare qlik_execution_share with non_qlik_queued_s, peak_queued_load, avg_running_load and spilling on the same warehouses.
+    ## Recommendation rules (always)
+    - Back each with numbers; scope to warehouses where Qlik runs and list others as out of scope.
+    - Start from current settings (wh_config) and quote them; only recommend changes that differ. Proposals only: never say a setting was changed.
+    - Moving a tool to another warehouse: name the real users/roles; change the warehouse in the Qlik endpoint/connection. Never suggest REVOKE or ALTER USER ... SET DEFAULT_WAREHOUSE when that user/role also runs non-Qlik work; recommend a dedicated Qlik service user instead.
+    - Metadata chatter (SHOW/USE/ALTER SESSION): quantify with qlik_metadata_queries and qlik_cloud_services_credits. Cloud services is billed only above 10% of daily compute (account_cloud_services_pct).
+    - Never suggest DROP TABLE.
 
     ## Table usage ("are the tables ingested by Qlik used?")
     - Scope: business tables written by Replicate / Talend Cloud. Work tables (attrep_*, ASSET_STATE__*, *__ct__tmp) are already excluded.
@@ -72,6 +65,9 @@ instructions:
     - question: Suggest optimizations, such as consolidating the warehouses Qlik uses
     - question: How much could we save by lowering auto-suspend on the Qlik warehouses?
     - question: Are Qlik queries impacting the warehouses they run on?
+    - question: Would lowering auto-suspend to 60 seconds hurt Qlik performance?
+    - question: Are the Qlik warehouses sized correctly, and are they Gen2?
+    - question: What are the most expensive recurring Qlik query patterns?
     - question: Do the Qlik warehouses have cost guardrails in place?
     - question: How much do the Qlik metadata statements (SHOW, USE, ALTER SESSION) cost?
     - question: Which Qlik queries are failing and how often?
@@ -84,10 +80,10 @@ tools:
       name: qlik_cost_analyst
       description: >-
         Cost, usage and data-usage facts for Qlik Replicate, Qlik Talend Cloud and Qlik Analytics in this Snowflake account (last 45 days).
-        queries: one row per query (qlik_tool, warehouse, user, role, operation, status, timings, attributed and cloud services credits).
-        wh_daily: per warehouse per day (billed, idle, per-tool and Qlik-allocated cost, queuing, load, spilling).
+        queries: one row per query (qlik_tool, warehouse, user, role, operation, status, timings, attributed and cloud services credits, spilling, cache, pruning, provisioning queue).
+        wh_daily: per warehouse per day (billed, idle, per-tool and Qlik-allocated cost, queuing, load, Qlik spilling/cache/pruning/cold starts).
         wh_hourly: per warehouse, hour and tool (overlap / consolidation).
-        wh_config: current size, auto-suspend, resource monitor, statement timeout and tags per warehouse.
+        wh_config: current size, type, generation, auto-suspend, resource monitor, statement timeout and tags per warehouse.
         cs_daily: account cloud services and the 10% adjustment.
         tbl_usage / tbl_downstream / tbl_reads: tables ingested by Qlik, objects that depend on them, and who reads them.
 tool_resources:
@@ -96,3 +92,16 @@ tool_resources:
     execution_environment:
       type: warehouse
       warehouse: COMPUTE
+skills:
+  - name: qlik-cost-savings
+    source:
+      type: STAGE
+      path: '@CORTEXSDKTESTING.QLIK_FINOPS.AGENT_SKILLS/skills/qlik-cost-savings'
+  - name: qlik-performance-check
+    source:
+      type: STAGE
+      path: '@CORTEXSDKTESTING.QLIK_FINOPS.AGENT_SKILLS/skills/qlik-performance-check'
+  - name: qlik-warehouse-config
+    source:
+      type: STAGE
+      path: '@CORTEXSDKTESTING.QLIK_FINOPS.AGENT_SKILLS/skills/qlik-warehouse-config'

@@ -42,6 +42,12 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     queries.credits_attributed as credits_attributed comment = 'Compute credits attributed to the query (excludes idle)',
     queries.cost_usd as cost_usd comment = 'Attributed cost in USD',
     queries.credits_cloud_services as credits_cloud_services comment = 'Cloud services credits used by the query (compilation, metadata). Not all is billed.',
+    queries.queued_provisioning_s as queued_provisioning_s comment = 'Seconds waiting for the warehouse to resume/provision (cold start; rises when auto-suspend is lowered)',
+    queries.bytes_spilled_local as bytes_spilled_local comment = 'Bytes spilled to local disk (mild memory pressure)',
+    queries.bytes_spilled_remote as bytes_spilled_remote comment = 'Bytes spilled to remote storage (severe: warehouse too small for the query)',
+    queries.partitions_scanned as partitions_scanned,
+    queries.partitions_total as partitions_total,
+    queries.percentage_scanned_from_cache as percentage_scanned_from_cache comment = 'Fraction (0-1) of scanned bytes read from the warehouse local cache (lost when the warehouse suspends)',
     wh_daily.credits_metered as credits_metered comment = 'Compute credits billed for the warehouse that day',
     wh_daily.cost_metered_usd as cost_metered_usd,
     wh_daily.credits_idle as credits_idle comment = 'Metered credits not attributed to any query (idle / auto-suspend wait)',
@@ -72,6 +78,16 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     wh_daily.credits_cloud_services as credits_cloud_services comment = 'Cloud services credits used on the warehouse that day (before the 10% adjustment)',
     wh_daily.credits_cloud_services_qlik as credits_cloud_services_qlik,
     wh_daily.queries_metadata_qlik as queries_metadata_qlik comment = 'Qlik SHOW/USE/ALTER SESSION/COMMIT statements',
+    wh_daily.bytes_spilled_local_qlik as bytes_spilled_local_qlik,
+    wh_daily.bytes_spilled_remote_qlik as bytes_spilled_remote_qlik,
+    wh_daily.queries_spilling_qlik as queries_spilling_qlik comment = 'Qlik queries that spilled to local or remote storage',
+    wh_daily.bytes_scanned_qlik as bytes_scanned_qlik,
+    wh_daily.bytes_scanned_from_cache_qlik as bytes_scanned_from_cache_qlik,
+    wh_daily.partitions_scanned_qlik as partitions_scanned_qlik comment = 'Partitions scanned by Qlik queries (capped per query at the table total)',
+    wh_daily.partitions_total_qlik as partitions_total_qlik,
+    wh_daily.queued_provisioning_s_qlik as queued_provisioning_s_qlik,
+    wh_daily.queued_s_qlik as queued_s_qlik,
+    wh_daily.elapsed_s_qlik as elapsed_s_qlik,
     wh_config.statement_timeout_s as statement_timeout_s comment = 'Current STATEMENT_TIMEOUT_IN_SECONDS (default 172800 = 48 h)',
     wh_config.statement_queued_timeout_s as statement_queued_timeout_s comment = 'Current STATEMENT_QUEUED_TIMEOUT_IN_SECONDS (0 = disabled)',
     tbl_usage.row_count as row_count,
@@ -130,6 +146,8 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     wh_config.snapshot_at as snapshot_at comment = 'When the settings were captured',
     wh_config.resource_monitor as resource_monitor comment = 'Resource monitor on the warehouse (null = none)',
     wh_config.statement_timeout_level as statement_timeout_level comment = 'Where the timeout is set (WAREHOUSE, ACCOUNT, or null = default)',
+    wh_config.generation as generation comment = 'Warehouse generation (1 or 2)',
+    wh_config.resource_constraint as resource_constraint comment = 'Resource constraint, e.g. STANDARD_GEN_2 (Gen2 standard) or MEMORY_16X (Snowpark-optimized)',
     wh_config.tags as tags comment = 'Object tags on the warehouse (null = untagged, no cost attribution by tag)',
     cs_daily.cs_usage_date as usage_date,
     tbl_usage.u_qlik_tool as qlik_tool comment = 'Qlik Replicate or Qlik Talend Cloud',
@@ -171,6 +189,13 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     queries.failed_query_pct as count_if(queries.execution_status <> 'SUCCESS') / nullif(count(queries.query_id), 0)
       comment = 'Share of queries that failed (WAF COST-3: failed queries still consume credits)',
     queries.total_cloud_services_credits as sum(queries.credits_cloud_services),
+    queries.cache_hit_pct as sum(queries.bytes_scanned * coalesce(queries.percentage_scanned_from_cache, 0)) / nullif(sum(queries.bytes_scanned), 0)
+      comment = 'Byte-weighted share of scanned data served from the warehouse cache',
+    queries.partitions_scanned_pct as sum(least(queries.partitions_scanned, queries.partitions_total)) / nullif(sum(queries.partitions_total), 0)
+      comment = 'Partitions scanned / total (high on large tables = poor pruning)',
+    queries.spilling_queries as count_if(queries.bytes_spilled > 0),
+    queries.remote_spill_gb as sum(queries.bytes_spilled_remote) / power(1024, 3),
+    queries.total_queued_provisioning_s as sum(queries.queued_provisioning_s),
     wh_daily.warehouse_cost_usd as sum(wh_daily.cost_metered_usd) comment = 'Billed compute cost of the warehouse in USD',
     wh_daily.warehouse_credits as sum(wh_daily.credits_metered),
     wh_daily.idle_cost_usd as sum(wh_daily.cost_idle_usd),
@@ -199,6 +224,18 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     wh_daily.qlik_cloud_services_pct_of_compute as sum(wh_daily.credits_cloud_services_qlik) / nullif(sum(wh_daily.credits_metered), 0)
       comment = 'Qlik cloud services credits as a share of the warehouse compute credits',
     wh_daily.qlik_metadata_queries as sum(wh_daily.queries_metadata_qlik),
+    wh_daily.qlik_cache_hit_pct as sum(wh_daily.bytes_scanned_from_cache_qlik) / nullif(sum(wh_daily.bytes_scanned_qlik), 0)
+      comment = 'Byte-weighted cache hit rate of Qlik queries. High = auto-suspend cuts would lose a useful cache',
+    wh_daily.qlik_partitions_scanned_pct as sum(wh_daily.partitions_scanned_qlik) / nullif(sum(wh_daily.partitions_total_qlik), 0)
+      comment = 'Partitions scanned / total for Qlik queries (pruning efficiency; lower is better)',
+    wh_daily.qlik_spilling_queries as sum(wh_daily.queries_spilling_qlik),
+    wh_daily.qlik_local_spill_gb as sum(wh_daily.bytes_spilled_local_qlik) / power(1024, 3),
+    wh_daily.qlik_remote_spill_gb as sum(wh_daily.bytes_spilled_remote_qlik) / power(1024, 3)
+      comment = 'Remote spilling by Qlik queries: any amount means a downsize would hurt; consider upsizing',
+    wh_daily.qlik_queued_provisioning_s as sum(wh_daily.queued_provisioning_s_qlik)
+      comment = 'Seconds Qlik queries waited for warehouse resume (cold starts)',
+    wh_daily.qlik_queued_pct_of_elapsed as sum(wh_daily.queued_s_qlik) / nullif(sum(wh_daily.elapsed_s_qlik), 0)
+      comment = 'Share of Qlik elapsed time spent queued',
     cs_daily.account_cloud_services_pct as sum(cs_daily.cs_credits_cloud_services) / nullif(sum(cs_daily.cs_credits_compute), 0)
       comment = 'Account cloud services as a share of compute (WAF COST-4; above 10% is billed)',
     cs_daily.account_cloud_services_billed_credits as sum(cs_daily.cs_credits_billed),
@@ -279,5 +316,17 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     qlik_impact as (
       question 'Are Qlik queries impacting the warehouses they run on?'
       sql 'select d_warehouse_name as warehouse_name, sum(execution_s_qlik) / nullif(sum(execution_s_all), 0) as qlik_execution_share, sum(queued_s_non_qlik) as non_qlik_queued_s, avg(avg_running) as avg_running_load, max(max_queued_load) as peak_queued_load, sum(bytes_spilled) / power(1024, 3) as gb_spilled from __wh_daily where queries_replicate + queries_talend_cloud + queries_qlik_analytics > 0 group by d_warehouse_name order by qlik_execution_share desc'
+    ),
+    qlik_performance as (
+      question 'How do Qlik queries perform on each warehouse (spilling, cache, pruning, queuing)?'
+      sql 'select d_warehouse_name as warehouse_name, sum(queries_replicate + queries_talend_cloud + queries_qlik_analytics) as qlik_queries, sum(queries_spilling_qlik) as spilling_queries, sum(bytes_spilled_local_qlik) / power(1024, 3) as local_spill_gb, sum(bytes_spilled_remote_qlik) / power(1024, 3) as remote_spill_gb, sum(bytes_scanned_from_cache_qlik) / nullif(sum(bytes_scanned_qlik), 0) as cache_hit_pct, sum(partitions_scanned_qlik) / nullif(sum(partitions_total_qlik), 0) as partitions_scanned_pct, sum(queued_provisioning_s_qlik) as queued_provisioning_s, sum(queued_s_qlik) / nullif(sum(elapsed_s_qlik), 0) as queued_pct_of_elapsed, sum(elapsed_s_qlik) as elapsed_s from __wh_daily group by d_warehouse_name having sum(queries_replicate + queries_talend_cloud + queries_qlik_analytics) > 0 order by elapsed_s desc'
+    ),
+    qlik_recurring_patterns as (
+      question 'What are the most expensive recurring Qlik query patterns?'
+      sql 'select qlik_tool, warehouse_name, query_parameterized_hash, any_value(query_text_sample) as sample_text, count(*) as runs, sum(cost_usd) as attributed_cost_usd, avg(execution_s) as avg_execution_s, sum(bytes_spilled) / power(1024, 3) as gb_spilled, sum(bytes_scanned * coalesce(percentage_scanned_from_cache, 0)) / nullif(sum(bytes_scanned), 0) as cache_hit_pct, sum(least(partitions_scanned, partitions_total)) / nullif(sum(partitions_total), 0) as partitions_scanned_pct from __queries where is_qlik group by qlik_tool, warehouse_name, query_parameterized_hash order by attributed_cost_usd desc limit 15'
+    ),
+    warehouse_sizing as (
+      question 'Are the Qlik warehouses sized correctly?'
+      sql 'select c.c_warehouse_name as warehouse_name, c.current_warehouse_size as warehouse_size, c.warehouse_type, c.generation, c.resource_constraint, c.auto_suspend_s, sum(d.bytes_spilled_remote_qlik) / power(1024, 3) as qlik_remote_spill_gb, sum(d.queries_spilling_qlik) as qlik_spilling_queries, max(d.max_queued_load) as peak_queued_load, avg(d.avg_running) as avg_running_load, sum(d.credits_idle) / nullif(sum(d.credits_metered), 0) as idle_pct from __wh_config c join __wh_daily d on d.d_warehouse_name = c.c_warehouse_name group by c.c_warehouse_name, c.current_warehouse_size, c.warehouse_type, c.generation, c.resource_constraint, c.auto_suspend_s having sum(d.credits_qlik) > 0 order by warehouse_name'
     )
   );

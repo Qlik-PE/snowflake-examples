@@ -72,8 +72,15 @@ select
     q.compilation_time / 1000                            as compilation_s,
     (q.queued_overload_time + q.queued_provisioning_time + q.queued_repair_time) / 1000 as queued_s,
     q.queued_overload_time / 1000                        as queued_overload_s,
+    q.queued_provisioning_time / 1000                    as queued_provisioning_s,
     q.bytes_scanned,
     q.bytes_spilled_to_local_storage + q.bytes_spilled_to_remote_storage as bytes_spilled,
+    -- performance signals (workload-performance-analysis): spilling, pruning, cache
+    q.bytes_spilled_to_local_storage                     as bytes_spilled_local,
+    q.bytes_spilled_to_remote_storage                    as bytes_spilled_remote,
+    q.partitions_scanned,
+    q.partitions_total,
+    q.percentage_scanned_from_cache,
     coalesce(a.credits_attributed_compute, 0) + coalesce(a.credits_used_query_acceleration, 0) as credits_attributed,
     (coalesce(a.credits_attributed_compute, 0) + coalesce(a.credits_used_query_acceleration, 0)) * p.usd_per_credit as cost_usd,
     q.credits_used_cloud_services                        as credits_cloud_services
@@ -118,6 +125,18 @@ attr as (
            sum(queued_s)                                                             as queued_s_all,
            sum(iff(not is_qlik, queued_s, 0))                                        as queued_s_non_qlik,
            sum(bytes_spilled)                                                        as bytes_spilled,
+           sum(iff(is_qlik, bytes_spilled_local, 0))                                 as bytes_spilled_local_qlik,
+           sum(iff(is_qlik, bytes_spilled_remote, 0))                                as bytes_spilled_remote_qlik,
+           count_if(is_qlik and bytes_spilled > 0)                                   as queries_spilling_qlik,
+           sum(iff(is_qlik, bytes_scanned, 0))                                       as bytes_scanned_qlik,
+           -- bytes read from the warehouse cache, to derive a byte-weighted cache hit %
+           sum(iff(is_qlik, bytes_scanned * coalesce(percentage_scanned_from_cache, 0), 0)) as bytes_scanned_from_cache_qlik,
+           -- capped per query: joins/MERGE can scan the same partitions more than once
+           sum(iff(is_qlik, least(partitions_scanned, partitions_total), 0))         as partitions_scanned_qlik,
+           sum(iff(is_qlik, partitions_total, 0))                                    as partitions_total_qlik,
+           sum(iff(is_qlik, queued_provisioning_s, 0))                               as queued_provisioning_s_qlik,
+           sum(iff(is_qlik, queued_s, 0))                                            as queued_s_qlik,
+           sum(iff(is_qlik, elapsed_s, 0))                                           as elapsed_s_qlik,
            sum(iff(is_qlik, credits_cloud_services, 0))                              as credits_cloud_services_qlik,
            count_if(is_qlik and operation_category = 'Metadata/session')             as queries_metadata_qlik
     from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_QUERIES_V
@@ -155,6 +174,16 @@ select
     coalesce(a.queued_s_all, 0)                                              as queued_s_all,
     coalesce(a.queued_s_non_qlik, 0)                                         as queued_s_non_qlik,
     coalesce(a.bytes_spilled, 0)                                             as bytes_spilled,
+    coalesce(a.bytes_spilled_local_qlik, 0)                                  as bytes_spilled_local_qlik,
+    coalesce(a.bytes_spilled_remote_qlik, 0)                                 as bytes_spilled_remote_qlik,
+    coalesce(a.queries_spilling_qlik, 0)                                     as queries_spilling_qlik,
+    coalesce(a.bytes_scanned_qlik, 0)                                        as bytes_scanned_qlik,
+    coalesce(a.bytes_scanned_from_cache_qlik, 0)                             as bytes_scanned_from_cache_qlik,
+    coalesce(a.partitions_scanned_qlik, 0)                                   as partitions_scanned_qlik,
+    coalesce(a.partitions_total_qlik, 0)                                     as partitions_total_qlik,
+    coalesce(a.queued_provisioning_s_qlik, 0)                                as queued_provisioning_s_qlik,
+    coalesce(a.queued_s_qlik, 0)                                             as queued_s_qlik,
+    coalesce(a.elapsed_s_qlik, 0)                                            as elapsed_s_qlik,
     m.credits_cloud_services,
     coalesce(a.credits_cloud_services_qlik, 0)                               as credits_cloud_services_qlik,
     coalesce(a.queries_metadata_qlik, 0)                                     as queries_metadata_qlik,
@@ -193,6 +222,9 @@ alter table CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG add column if not exis
 alter table CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG add column if not exists statement_timeout_level varchar;
 alter table CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG add column if not exists statement_queued_timeout_s number;
 alter table CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG add column if not exists tags varchar;
+-- Sizing context (warehouse skill): generation and resource constraint, e.g. STANDARD_GEN_2
+alter table CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG add column if not exists generation varchar;
+alter table CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG add column if not exists resource_constraint varchar;
 
 create or replace procedure CORTEXSDKTESTING.QLIK_FINOPS.REFRESH_WAREHOUSE_CONFIG()
 returns varchar
@@ -208,9 +240,9 @@ begin
     let qid varchar := sqlid;
     delete from CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG;
     insert into CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG
-        (warehouse_name, warehouse_size, warehouse_type, auto_suspend_s, auto_resume, owner, comment, snapshot_at, resource_monitor)
+        (warehouse_name, warehouse_size, warehouse_type, auto_suspend_s, auto_resume, owner, comment, snapshot_at, resource_monitor, generation, resource_constraint)
     select "name", "size", "type", "auto_suspend", "auto_resume"::boolean, "owner", "comment", current_timestamp(),
-           nullif("resource_monitor", 'null')
+           nullif("resource_monitor", 'null'), "generation", "resource_constraint"
     from table(result_scan(:qid));
     n := sqlrowcount;
     for rec in c do
