@@ -24,7 +24,13 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
       comment = 'Objects (views, tables, ...) that depend on a Qlik-ingested table, from OBJECT_DEPENDENCIES, up to 3 levels. qlik_generated = created by the Qlik pipeline itself (QTC storage/transform/datamart views).',
     tbl_reads as CORTEXSDKTESTING.QLIK_FINOPS.QLIK_TABLE_READS
       primary key (table_fqn, object_fqn, reader_tool, user_name, role_name, warehouse_name, query_type)
-      comment = 'Reads of a Qlik-ingested table or of its downstream objects by anyone other than the Replicate/Talend Cloud pipelines, last 45 days. Heuristic: matched on schema-qualified names in QUERY_HISTORY text (ACCESS_HISTORY is not available on this Standard edition account).'
+      comment = 'Reads of a Qlik-ingested table or of its downstream objects by anyone other than the Replicate/Talend Cloud pipelines, last 45 days. Heuristic: matched on schema-qualified names in QUERY_HISTORY text (ACCESS_HISTORY is not available on this Standard edition account).',
+    pipe_signals as CORTEXSDKTESTING.QLIK_FINOPS.QLIK_PIPELINE_SIGNALS
+      primary key (qlik_tool, warehouse_name)
+      comment = 'Qlik pipeline tuning signals per tool and warehouse: apply statement mix (MERGE vs separate INSERT/UPDATE/DELETE), file uploads (PUT) per COPY, and apply cadence over the last 7 days. Use with the qlik-pipeline-tuning skill.',
+    net_change as CORTEXSDKTESTING.QLIK_FINOPS.QLIK_NET_CHANGE_TABLES
+      primary key (table_fqn)
+      comment = 'Replicate Net Changes tables (attrep_changes*) in the account. One per running task is normal; stale ones (no change for > 1 day) can be leftovers from recoverable errors that Replicate does not clean up.'
   )
   relationships (
     daily_to_config as wh_daily (warehouse_name) references wh_config (warehouse_name),
@@ -88,6 +94,10 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     wh_daily.queued_provisioning_s_qlik as queued_provisioning_s_qlik,
     wh_daily.queued_s_qlik as queued_s_qlik,
     wh_daily.elapsed_s_qlik as elapsed_s_qlik,
+    wh_daily.credits_saved_suspend_60 as credits_saved_suspend_60 comment = 'Credits the whole warehouse would have saved that day with AUTO_SUSPEND = 60 s, simulated from the real gaps between queries incl. the 60 s minimum billed per resume; capped at idle credits',
+    wh_daily.cost_saved_suspend_60_usd as cost_saved_suspend_60_usd,
+    wh_daily.cost_saved_suspend_60_qlik_usd as cost_saved_suspend_60_qlik_usd comment = 'Qlik part of the simulated saving (same allocation key as Qlik idle cost)',
+    wh_daily.resumes_added_suspend_60 as resumes_added_suspend_60 comment = 'Extra warehouse resumes (cold starts) a 60 s auto-suspend would cause that day',
     wh_config.statement_timeout_s as statement_timeout_s comment = 'Current STATEMENT_TIMEOUT_IN_SECONDS (default 172800 = 48 h)',
     wh_config.statement_queued_timeout_s as statement_queued_timeout_s comment = 'Current STATEMENT_QUEUED_TIMEOUT_IN_SECONDS (0 = disabled)',
     tbl_usage.row_count as row_count,
@@ -106,6 +116,17 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     cs_daily.cs_credits_billed as credits_cloud_services_billed,
     cs_daily.cs_cost_billed_usd as cost_cloud_services_billed_usd,
     wh_config.auto_suspend_s as auto_suspend_s comment = 'Current AUTO_SUSPEND in seconds',
+    pipe_signals.merges as merges, pipe_signals.updates as updates, pipe_signals.inserts as inserts, pipe_signals.deletes as deletes,
+    pipe_signals.copies as copies, pipe_signals.puts as puts comment = 'PUT_FILES statements (file uploads to the stage)',
+    pipe_signals.removes as removes, pipe_signals.truncates as truncates,
+    pipe_signals.puts_per_copy as puts_per_copy comment = 'File uploads per COPY load; many small files point to a low Max file size on the Replicate Snowflake endpoint',
+    pipe_signals.applies_7d as applies_7d comment = 'Apply statements (COPY for Replicate, MERGE for Talend Cloud) in the last 7 days',
+    pipe_signals.median_apply_gap_s_7d as median_apply_gap_s_7d comment = 'Median seconds between applies, last 7 days (Replicate default batching is 1-30 s)',
+    pipe_signals.p90_apply_gap_s_7d as p90_apply_gap_s_7d,
+    pipe_signals.apply_hours_7d as apply_hours_7d comment = 'Distinct hours with applies in the last 7 days (168 = continuous CDC; about 7 = one scheduled run a day)',
+    pipe_signals.apply_bursts_7d as apply_bursts_7d comment = 'Separate apply bursts (more than 5 minutes apart) in the last 7 days',
+    net_change.nc_row_count as row_count, net_change.nc_bytes as bytes,
+    net_change.nc_days_since_change as days_since_change comment = 'Days since the net changes table last changed',
     wh_hourly.hourly_queries as queries,
     wh_hourly.hourly_execution_s as execution_s,
     wh_hourly.hourly_queued_s as queued_s,
@@ -173,7 +194,14 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
     tbl_reads.role_name as role_name,
     tbl_reads.r_warehouse_name as warehouse_name,
     tbl_reads.first_read as first_read,
-    tbl_reads.r_last_read as last_read
+    tbl_reads.r_last_read as last_read,
+    pipe_signals.p_qlik_tool as qlik_tool,
+    pipe_signals.p_warehouse_name as warehouse_name,
+    pipe_signals.separate_dml_no_merge as separate_dml_no_merge comment = 'True when the tool runs separate INSERT/UPDATE/DELETE and no MERGE (Apply changes using SQL MERGE is off)',
+    net_change.nc_table_fqn as table_fqn,
+    net_change.nc_table_catalog as table_catalog, net_change.nc_table_schema as table_schema, net_change.nc_table_name as table_name,
+    net_change.nc_created as created, net_change.nc_last_altered as last_altered,
+    net_change.nc_is_stale as is_stale comment = 'No change for more than 1 day: possibly left over by Replicate after a recoverable error'
   )
   metrics (
     queries.query_count as count(queries.query_id),
@@ -234,6 +262,16 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
       comment = 'Remote spilling by Qlik queries: any amount means a downsize would hurt; consider upsizing',
     wh_daily.qlik_queued_provisioning_s as sum(wh_daily.queued_provisioning_s_qlik)
       comment = 'Seconds Qlik queries waited for warehouse resume (cold starts)',
+    wh_daily.suspend60_saved_credits as sum(wh_daily.credits_saved_suspend_60)
+      comment = 'THE auto-suspend saving (whole warehouse) for AUTO_SUSPEND = 60 s: simulated from real query gaps incl. resume cost. Use this, never a percentage of idle cost',
+    wh_daily.suspend60_saved_usd as sum(wh_daily.cost_saved_suspend_60_usd),
+    wh_daily.suspend60_qlik_saved_usd as sum(wh_daily.cost_saved_suspend_60_qlik_usd)
+      comment = 'Qlik part of the simulated auto-suspend saving',
+    wh_daily.suspend60_resumes_added as sum(wh_daily.resumes_added_suspend_60),
+    wh_daily.credits_last_7d as sum(iff(wh_daily.d_usage_date > current_date() - 7, wh_daily.credits_metered, 0))
+      comment = 'Billed credits in the last 7 days (recent run rate)',
+    wh_daily.credits_prev_7d as sum(iff(wh_daily.d_usage_date <= current_date() - 7 and wh_daily.d_usage_date > current_date() - 14, wh_daily.credits_metered, 0))
+      comment = 'Billed credits in the 7 days before that',
     wh_daily.qlik_queued_pct_of_elapsed as sum(wh_daily.queued_s_qlik) / nullif(sum(wh_daily.elapsed_s_qlik), 0)
       comment = 'Share of Qlik elapsed time spent queued',
     cs_daily.account_cloud_services_pct as sum(cs_daily.cs_credits_cloud_services) / nullif(sum(cs_daily.cs_credits_compute), 0)
@@ -317,6 +355,22 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
       question 'Are Qlik queries impacting the warehouses they run on?'
       sql 'select d_warehouse_name as warehouse_name, sum(execution_s_qlik) / nullif(sum(execution_s_all), 0) as qlik_execution_share, sum(queued_s_non_qlik) as non_qlik_queued_s, avg(avg_running) as avg_running_load, max(max_queued_load) as peak_queued_load, sum(bytes_spilled) / power(1024, 3) as gb_spilled from __wh_daily where queries_replicate + queries_talend_cloud + queries_qlik_analytics > 0 group by d_warehouse_name order by qlik_execution_share desc'
     ),
+    auto_suspend_savings as (
+      question 'How much would lowering auto-suspend to 60 seconds save on the Qlik warehouses?'
+      sql 'select d.d_warehouse_name as warehouse_name, c.auto_suspend_s, sum(d.credits_metered) as billed_credits, sum(d.credits_saved_suspend_60) as saved_credits, sum(d.cost_saved_suspend_60_usd) as saved_usd, sum(d.cost_saved_suspend_60_qlik_usd) as qlik_saved_usd, sum(d.credits_saved_suspend_60) / nullif(sum(d.credits_metered), 0) as saved_pct_of_billed, sum(d.resumes_added_suspend_60) as resumes_added, sum(iff(d.d_usage_date > current_date() - 7, d.credits_saved_suspend_60, 0)) as saved_credits_last_7d from __wh_daily d join __wh_config c on c.c_warehouse_name = d.d_warehouse_name group by d.d_warehouse_name, c.auto_suspend_s having sum(d.credits_qlik) > 0 order by saved_usd desc'
+    ),
+    cost_trend_7d as (
+      question 'How has the cost of the Qlik warehouses changed over the last week?'
+      sql 'select d_warehouse_name as warehouse_name, sum(iff(d_usage_date > current_date() - 7, credits_metered, 0)) as credits_last_7d, sum(iff(d_usage_date <= current_date() - 7 and d_usage_date > current_date() - 14, credits_metered, 0)) as credits_prev_7d, sum(iff(d_usage_date > current_date() - 7, credits_metered, 0)) * 30 / 7 as credits_30d_run_rate, sum(iff(d_usage_date > current_date() - 7, queries_replicate, 0)) as replicate_queries_last_7d, sum(iff(d_usage_date > current_date() - 7, queries_talend_cloud, 0)) as talend_cloud_queries_last_7d from __wh_daily group by d_warehouse_name having sum(credits_qlik) > 0 order by credits_last_7d desc'
+    ),
+    qlik_pipeline_signals as (
+      question 'Are Qlik Replicate and Talend Cloud tuned for Snowflake (apply batching, SQL MERGE, file size)?'
+      sql 'select p_qlik_tool as qlik_tool, p_warehouse_name as warehouse_name, merges, updates, inserts, deletes, copies, puts, puts_per_copy, separate_dml_no_merge, applies_7d, apply_hours_7d, apply_bursts_7d, median_apply_gap_s_7d, p90_apply_gap_s_7d from __pipe_signals where merges + updates + inserts + deletes + copies >= 100 order by qlik_tool, applies_7d desc'
+    ),
+    qlik_net_change_tables as (
+      question 'Are there leftover Replicate net changes (attrep_changes) tables?'
+      sql 'select nc_table_catalog as table_catalog, nc_table_schema as table_schema, nc_table_name as table_name, nc_row_count as row_count, nc_bytes as bytes, nc_created as created, nc_last_altered as last_altered, nc_days_since_change as days_since_change, nc_is_stale as is_stale from __net_change order by is_stale desc, days_since_change desc'
+    ),
     qlik_performance as (
       question 'How do Qlik queries perform on each warehouse (spilling, cache, pruning, queuing)?'
       sql 'select d_warehouse_name as warehouse_name, sum(queries_replicate + queries_talend_cloud + queries_qlik_analytics) as qlik_queries, sum(queries_spilling_qlik) as spilling_queries, sum(bytes_spilled_local_qlik) / power(1024, 3) as local_spill_gb, sum(bytes_spilled_remote_qlik) / power(1024, 3) as remote_spill_gb, sum(bytes_scanned_from_cache_qlik) / nullif(sum(bytes_scanned_qlik), 0) as cache_hit_pct, sum(partitions_scanned_qlik) / nullif(sum(partitions_total_qlik), 0) as partitions_scanned_pct, sum(queued_provisioning_s_qlik) as queued_provisioning_s, sum(queued_s_qlik) / nullif(sum(elapsed_s_qlik), 0) as queued_pct_of_elapsed, sum(elapsed_s_qlik) as elapsed_s from __wh_daily group by d_warehouse_name having sum(queries_replicate + queries_talend_cloud + queries_qlik_analytics) > 0 order by elapsed_s desc'
@@ -330,3 +384,9 @@ create or replace semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
       sql 'select c.c_warehouse_name as warehouse_name, c.current_warehouse_size as warehouse_size, c.warehouse_type, c.generation, c.resource_constraint, c.auto_suspend_s, sum(d.bytes_spilled_remote_qlik) / power(1024, 3) as qlik_remote_spill_gb, sum(d.queries_spilling_qlik) as qlik_spilling_queries, max(d.max_queued_load) as peak_queued_load, avg(d.avg_running) as avg_running_load, sum(d.credits_idle) / nullif(sum(d.credits_metered), 0) as idle_pct from __wh_config c join __wh_daily d on d.d_warehouse_name = c.c_warehouse_name group by c.c_warehouse_name, c.current_warehouse_size, c.warehouse_type, c.generation, c.resource_constraint, c.auto_suspend_s having sum(d.credits_qlik) > 0 order by warehouse_name'
     )
   );
+
+-- CREATE OR REPLACE drops grants: re-apply the Qlik Automate role's read access
+-- (automate/qlik-cost-agent-review; approved 2026-12-01).
+grant select on semantic view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV to role QLIK_RCA_AGENT_ROLE;
+grant select on table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_PIPELINE_SIGNALS to role QLIK_RCA_AGENT_ROLE;
+grant select on table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_NET_CHANGE_TABLES to role QLIK_RCA_AGENT_ROLE;

@@ -91,6 +91,11 @@ left join snowflake.account_usage.query_attribution_history a on a.query_id = q.
 cross join CORTEXSDKTESTING.QLIK_FINOPS.CREDIT_PRICE p
 where coalesce(q.query_tag, '') not ilike '%cortex_code%';
 
+create table if not exists CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG (
+    warehouse_name varchar, warehouse_size varchar, warehouse_type varchar,
+    auto_suspend_s number, auto_resume boolean, owner varchar, comment varchar, snapshot_at timestamp_ltz
+);
+
 -- Per warehouse per day: metered cost, cost attributed per tool, idle cost and load/queuing.
 create or replace view CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_USAGE_DAILY_V as
 with metering as (
@@ -142,6 +147,32 @@ attr as (
     from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_QUERIES_V
     where warehouse_name is not null
     group by 1, 2
+),
+-- Auto-suspend simulation from the real gaps between queries (end of one to start of the next).
+-- Billed per gap today: min(gap, S) + 60 s resume minimum when gap > S (S = current AUTO_SUSPEND).
+-- Billed at 60 s: min(gap, 60) + 60 s resume minimum when gap > 60. Saving = difference x credit rate.
+gaps as (
+    select warehouse_name, start_time::date as usage_date, warehouse_size,
+           datediff('millisecond', lag(end_time) over (partition by warehouse_name order by start_time), start_time) / 1000 as gap_s
+    from snowflake.account_usage.query_history
+    where start_time >= dateadd(day, -46, current_timestamp())
+      and warehouse_name is not null and warehouse_size is not null
+      -- dynamic-table refresh checks that scan nothing don't keep the warehouse running
+      and not (query_type like 'REFRESH_DYNAMIC_TABLE%' and coalesce(bytes_scanned, 0) = 0)
+),
+suspend_sim as (
+    select g.warehouse_name, g.usage_date,
+           sum((least(g.gap_s, s.suspend_s) + iff(g.gap_s > s.suspend_s, 60, 0)
+                - least(g.gap_s, 60) - iff(g.gap_s > 60, 60, 0)) / 3600
+               -- credits/hour: Gen1 standard rate by size x 1.35 for Gen2 (observed 1.35 cr/h on X-Small Gen2 here)
+               * decode(g.warehouse_size, 'X-Small', 1, 'Small', 2, 'Medium', 4, 'Large', 8, 'X-Large', 16,
+                        '2X-Large', 32, '3X-Large', 64, '4X-Large', 128, 1) * 1.35)        as credits_saved_suspend_60,
+           count_if(g.gap_s > 60) - count_if(g.gap_s > s.suspend_s)                         as resumes_added_suspend_60
+    from gaps g
+    join (select warehouse_name, coalesce(auto_suspend_s, 600) as suspend_s
+          from CORTEXSDKTESTING.QLIK_FINOPS.WAREHOUSE_CONFIG) s on s.warehouse_name = g.warehouse_name
+    where g.gap_s > 0 and s.suspend_s > 60
+    group by 1, 2
 )
 select
     m.warehouse_name,
@@ -189,10 +220,19 @@ select
     coalesce(a.queries_metadata_qlik, 0)                                     as queries_metadata_qlik,
     l.avg_running,
     l.avg_queued_load,
-    l.max_queued_load
+    l.max_queued_load,
+    -- whole-warehouse saving if AUTO_SUSPEND were 60 s, capped at the day's idle credits (suspend only cuts idle);
+    -- Qlik part uses the same allocation key as idle cost
+    least(coalesce(ss.credits_saved_suspend_60, 0), greatest(m.credits_metered - coalesce(a.credits_attributed_all, 0), 0))                                 as credits_saved_suspend_60,
+    least(coalesce(ss.credits_saved_suspend_60, 0), greatest(m.credits_metered - coalesce(a.credits_attributed_all, 0), 0)) * p.usd_per_credit              as cost_saved_suspend_60_usd,
+    least(coalesce(ss.credits_saved_suspend_60, 0), greatest(m.credits_metered - coalesce(a.credits_attributed_all, 0), 0))
+      * coalesce(div0(a.credits_replicate + a.credits_talend_cloud + a.credits_qlik_analytics, a.credits_attributed_all), 0)
+      * p.usd_per_credit                                                     as cost_saved_suspend_60_qlik_usd,
+    coalesce(ss.resumes_added_suspend_60, 0)                                 as resumes_added_suspend_60
 from metering m
 left join attr a on a.warehouse_name = m.warehouse_name and a.usage_date = m.usage_date
 left join load l on l.warehouse_name = m.warehouse_name and l.usage_date = m.usage_date
+left join suspend_sim ss on ss.warehouse_name = m.warehouse_name and ss.usage_date = m.usage_date
 cross join CORTEXSDKTESTING.QLIK_FINOPS.CREDIT_PRICE p;
 
 -- Account cloud services per day (WAF COST-4): only the part above 10% of daily compute is billed.
@@ -482,6 +522,63 @@ left join (
 ) r on r.table_fqn = t.table_fqn
 where not t.is_work_table;
 
+-- Qlik pipeline tuning signals (help.qlik.com Change Processing Tuning; Qlik Replicate best practices for Snowflake):
+-- apply cadence, apply statement style (SQL MERGE vs separate INSERT/UPDATE/DELETE) and file uploads per load.
+-- Reads the materialized QLIK_QUERIES, so it is refreshed after it.
+create table if not exists CORTEXSDKTESTING.QLIK_FINOPS.QLIK_QUERIES as
+    select * from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_QUERIES_V where false;
+create or replace view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_PIPELINE_SIGNALS_V as
+with q as (
+    select qlik_tool, warehouse_name, start_time, query_type,
+           -- the statement that applies a batch: COPY for Replicate (bulk load of the net changes), MERGE for Talend Cloud
+           iff((qlik_tool = 'Qlik Replicate' and query_type = 'COPY') or (qlik_tool = 'Qlik Talend Cloud' and query_type = 'MERGE'), true, false) as is_apply
+    from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_QUERIES
+    where qlik_tool in ('Qlik Replicate', 'Qlik Talend Cloud') and warehouse_name is not null
+),
+gaps as (
+    select qlik_tool, warehouse_name, start_time,
+           datediff('second', lag(start_time) over (partition by qlik_tool, warehouse_name order by start_time), start_time) as gap_s
+    from q where is_apply and start_time >= dateadd(day, -7, current_timestamp())
+)
+select m.qlik_tool, m.warehouse_name,
+       m.merges, m.updates, m.inserts, m.deletes, m.copies, m.puts, m.removes, m.truncates,
+       -- separate INSERT/UPDATE/DELETE and no MERGE = "Apply changes using SQL MERGE" is off
+       (m.updates + m.inserts + m.deletes) > 0 and m.merges = 0                as separate_dml_no_merge,
+       div0(m.puts, m.copies)                                                  as puts_per_copy,
+       coalesce(g.applies_7d, 0)                                               as applies_7d,
+       g.median_apply_gap_s_7d, g.p90_apply_gap_s_7d,
+       -- separates continuous CDC (applies in most hours) from a scheduled run (a burst once a day)
+       coalesce(g.apply_hours_7d, 0)                                           as apply_hours_7d,
+       coalesce(g.apply_bursts_7d, 0)                                          as apply_bursts_7d
+from (
+    select qlik_tool, warehouse_name,
+           count_if(query_type = 'MERGE') as merges, count_if(query_type = 'UPDATE') as updates,
+           count_if(query_type = 'INSERT') as inserts, count_if(query_type = 'DELETE') as deletes,
+           count_if(query_type = 'COPY') as copies, count_if(query_type = 'PUT_FILES') as puts,
+           count_if(query_type = 'REMOVE_FILES') as removes, count_if(query_type = 'TRUNCATE_TABLE') as truncates
+    from q group by 1, 2
+) m
+left join (
+    select qlik_tool, warehouse_name, count(*) as applies_7d,
+           median(gap_s) as median_apply_gap_s_7d,  -- median/percentile ignore the null first gap
+           percentile_cont(0.9) within group (order by gap_s) as p90_apply_gap_s_7d,
+           count(distinct date_trunc('hour', start_time)) as apply_hours_7d,
+           -- a new burst starts after more than 5 minutes without an apply
+           count_if(gap_s is null or gap_s > 300) as apply_bursts_7d
+    from gaps group by 1, 2
+) g on g.qlik_tool = m.qlik_tool and g.warehouse_name = m.warehouse_name;
+
+-- Replicate Net Changes tables (attrep_changes*) across the account. One per running task is normal; after a
+-- recoverable error Replicate can leave extra ones that its cleanup never removes (Change Processing Tuning docs).
+create or replace view CORTEXSDKTESTING.QLIK_FINOPS.QLIK_NET_CHANGE_TABLES_V as
+select table_catalog || '.' || table_schema || '.' || table_name   as table_fqn,
+       table_catalog, table_schema, table_name, row_count, bytes,
+       created, last_altered,
+       datediff('day', last_altered, current_timestamp())            as days_since_change,
+       last_altered < dateadd(day, -1, current_timestamp())          as is_stale
+from snowflake.account_usage.tables
+where deleted is null and regexp_like(table_name, '^attrep_changes.*', 'i');
+
 -- Materialized copies queried by the semantic view. The *_V views rebuild attribution from ACCOUNT_USAGE
 -- (~45 s per query), which exhausts the agent's 300 s budget after a few tool calls.
 -- Refresh with: call CORTEXSDKTESTING.QLIK_FINOPS.REFRESH_QLIK_FINOPS();
@@ -502,9 +599,16 @@ begin
     create or replace table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_TABLE_DOWNSTREAM copy grants as select * from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_TABLE_DOWNSTREAM_V;
     create or replace table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_TABLE_READS copy grants as select * from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_TABLE_READS_V;
     create or replace table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_TABLE_USAGE copy grants as select * from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_TABLE_USAGE_V;
+    -- Qlik pipeline tuning signals (read QLIK_QUERIES, so after it)
+    create or replace table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_PIPELINE_SIGNALS copy grants as select * from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_PIPELINE_SIGNALS_V;
+    create or replace table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_NET_CHANGE_TABLES copy grants as select * from CORTEXSDKTESTING.QLIK_FINOPS.QLIK_NET_CHANGE_TABLES_V;
     call CORTEXSDKTESTING.QLIK_FINOPS.REFRESH_WAREHOUSE_CONFIG();
     return 'refreshed at ' || current_timestamp()::varchar;
 end;
 $$;
 
 call CORTEXSDKTESTING.QLIK_FINOPS.REFRESH_QLIK_FINOPS();
+
+-- Read access for the Qlik Automate role (automate/qlik-cost-agent-review); COPY GRANTS keeps it across refreshes.
+grant select on table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_PIPELINE_SIGNALS to role QLIK_RCA_AGENT_ROLE;
+grant select on table CORTEXSDKTESTING.QLIK_FINOPS.QLIK_NET_CHANGE_TABLES to role QLIK_RCA_AGENT_ROLE;

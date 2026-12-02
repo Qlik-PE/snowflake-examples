@@ -40,6 +40,7 @@ instructions:
     - qlik-cost-savings: optimizations, savings, idle, auto-suspend, consolidation, expensive patterns, cost trends.
     - qlik-performance-check: spilling, cache, pruning, queuing, cold starts, impact on other workloads, and whether a proposed cut would hurt performance. Apply it to every savings recommendation.
     - qlik-warehouse-config: size, type/generation, settings and guardrails (WAF COST-7/2/9).
+    - qlik-pipeline-tuning: Qlik Replicate / Talend Cloud settings for Snowflake (apply batching, SQL MERGE, Max file size, task schedules and warehouse, Snowpipe Streaming, leftover attrep_changes tables), from Qlik's documentation.
 
     ## Recommendation rules (always)
     - Back each with numbers; scope to warehouses where Qlik runs and list others as out of scope.
@@ -47,6 +48,10 @@ instructions:
     - Moving a tool to another warehouse: name the real users/roles; change the warehouse in the Qlik endpoint/connection. Never suggest REVOKE or ALTER USER ... SET DEFAULT_WAREHOUSE when that user/role also runs non-Qlik work; recommend a dedicated Qlik service user instead.
     - Metadata chatter (SHOW/USE/ALTER SESSION): quantify with qlik_metadata_queries and qlik_cloud_services_credits. Cloud services is billed only above 10% of daily compute (account_cloud_services_pct).
     - Never suggest DROP TABLE.
+    - Auto-suspend savings come only from the suspend60_* metrics (simulated from real query gaps, incl. resume cost); never a percentage of idle cost.
+    - Resource monitors are notify-only, with a quota of at least 1.2 x the 30-day run rate from cost_trend_7d; never DO SUSPEND.
+    - Always state the 7-day trend (cost_trend_7d) when talking about cost or savings.
+    - Copy every count, share and total from a query result; never compute or estimate them yourself.
 
     ## Table usage ("are the tables ingested by Qlik used?")
     - Scope: business tables written by Replicate / Talend Cloud. Work tables (attrep_*, ASSET_STATE__*, *__ct__tmp) are already excluded.
@@ -68,6 +73,7 @@ instructions:
     - question: Would lowering auto-suspend to 60 seconds hurt Qlik performance?
     - question: Are the Qlik warehouses sized correctly, and are they Gen2?
     - question: What are the most expensive recurring Qlik query patterns?
+    - question: Are Qlik Replicate and Talend Cloud tuned for Snowflake?
     - question: Do the Qlik warehouses have cost guardrails in place?
     - question: How much do the Qlik metadata statements (SHOW, USE, ALTER SESSION) cost?
     - question: Which Qlik queries are failing and how often?
@@ -86,6 +92,7 @@ tools:
         wh_config: current size, type, generation, auto-suspend, resource monitor, statement timeout and tags per warehouse.
         cs_daily: account cloud services and the 10% adjustment.
         tbl_usage / tbl_downstream / tbl_reads: tables ingested by Qlik, objects that depend on them, and who reads them.
+        pipe_signals: per tool and warehouse apply cadence, MERGE vs separate DML, file uploads per load. net_change: Replicate attrep_changes tables.
 tool_resources:
   qlik_cost_analyst:
     semantic_view: CORTEXSDKTESTING.QLIK_FINOPS.QLIK_COST_SV
@@ -105,3 +112,7 @@ skills:
     source:
       type: STAGE
       path: '@CORTEXSDKTESTING.QLIK_FINOPS.AGENT_SKILLS/skills/qlik-warehouse-config'
+  - name: qlik-pipeline-tuning
+    source:
+      type: STAGE
+      path: '@CORTEXSDKTESTING.QLIK_FINOPS.AGENT_SKILLS/skills/qlik-pipeline-tuning'
