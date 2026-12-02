@@ -71,6 +71,16 @@ def markdown(md, width):
         if not s:
             i += 1
             continue
+        if s.startswith("```"):
+            code = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                code.append(lines[i].strip())
+                i += 1
+            i += 1
+            out += [Preformatted("\n".join(code), ParagraphStyle("code", parent=SMALL, fontName="Courier",
+                                                                   fontSize=7, leading=9, leftIndent=24)), Spacer(1, 3)]
+            continue
         if s.startswith("|"):
             rows = []
             while i < len(lines) and lines[i].strip().startswith("|"):
