@@ -96,7 +96,7 @@
      "id": "params",
      "mode": "raw",
      "type": "object",
-     "value": "{\"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"List the tables ingested by Qlik Replicate and Qlik Talend Cloud that are unused: no downstream objects outside the Qlik pipeline and no reads in the window. Group them by tool and database.schema and give the full table names, with rows, size and last Qlik write. Then list the tables that are referenced only (downstream objects but no reads) with their downstream objects. Recommend removing unused tables from the Replicate task or Talend Cloud project after the owner confirms, never DROP TABLE. End with the data window and the detection caveat.\"}]}]}",
+     "value": "{\"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"Are the tables ingested by Qlik Replicate and Qlik Talend Cloud used? Start with the counts from the qlik_tables_used verified query, copied exactly as returned: per tool, the number of ingested business tables that are Used (read), Referenced only (downstream objects outside the Qlik pipeline but no reads) and Unused (neither), and the overall total; the per-status counts must add up to the total. Then list the Unused tables grouped by tool and database.schema, with the table names written inline in the answer (never say a list follows or is shown elsewhere, and leave no empty sections), with rows, size and last Qlik write per schema. Then name the Used tables and who reads them. Recommend removing unused tables from the Replicate task or Talend Cloud project after the owner confirms, never DROP TABLE. End with the data window and the detection caveat.\"}]}]}",
      "structure": []
     },
     {
